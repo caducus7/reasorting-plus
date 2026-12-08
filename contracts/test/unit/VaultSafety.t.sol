@@ -7,6 +7,15 @@ import {MockVault} from "../utils/Mocks.sol";
 import {Escrow} from "../../src/Escrow.sol";
 import {IEscrowEvents, IEscrowErrors, Quote} from "../../src/interfaces/IEscrow.sol";
 import {IEscrowFactory} from "../../src/interfaces/IEscrowFactory.sol";
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {ERC4626} from "@openzeppelin/contracts/token/ERC20/extensions/ERC4626.sol";
+
+/// @notice A rate-priced ERC-4626 with no decimals offset: one share is worth about one asset unit,
+/// so `withdraw` (shares rounded up) costs the withdrawer up to one atomic unit. Aave's StataTokenV2,
+/// the production vault (docs/adr/0016), rounds the same way.
+contract RatePricedVault is ERC4626 {
+    constructor(IERC20 asset_) ERC20("Rate Vault", "rvUSDC") ERC4626(asset_) {}
+}
 
 /// C9 findings F1 to F5, fixed per docs/adr/0013 after checking audited prior art
 /// (docs/reviews/0002-c9-findings-prior-art.md).
@@ -160,6 +169,55 @@ contract VaultSafetyTest is YieldTestBase {
         assertGe(_escrowValue() + dust, escrow.reserve());
     }
 
+    /// Regression for the C9 replay of 2026-12-08 (docs/adr/0020). A recognised loss used to spend
+    /// the reserve down to zero (spec 6.4 before the amendment). `topUpLoss` clears lossDebt but does
+    /// not refill the reserve, so ERC-4626 withdraw rounding (shares rounded up, ≤ 1 atomic unit a
+    /// withdrawal) was unbooked dust with no buffer under it, and it landed on the last guest
+    /// (spec 6.5 says it must land on the reserve). Every guest must be paid in full.
+    function testFuzz_F5_reserveFloorSurvivesALossSoGuestsArePaidInFull(uint256 p1, uint256 p2, uint256 loss)
+        public
+    {
+        address guest2 = makeAddr("guest2");
+        RatePricedVault rv = new RatePricedVault(IERC20(address(usdc)));
+        _seedVault(address(rv), 1 * USDC);
+        _escrowOn(MockVault(address(rv))); // only ERC-4626 functions are called through this type
+        p1 = bound(p1, 1_000 * USDC, 50_000 * USDC);
+        p2 = bound(p2, 1_000 * USDC, 50_000 * USDC);
+        Quote memory q1 = _quoteFor(guest, uint40(T0 + 60 days), uint40(T0 + 67 days), p1);
+        Quote memory q2 = _quoteFor(guest2, uint40(T0 + 80 days), uint40(T0 + 87 days), p2);
+        bytes32 id1 = _deposit(q1);
+        bytes32 id2 = _deposit(q2);
+        _deployMax();
+        // No yield: nothing is owed to the owner, so the guests are the only claimants left.
+        uint256 deployed = vault.previewRedeem(vault.balanceOf(address(escrow)));
+        loss = bound(loss, 2 * USDC, deployed / 2);
+        _loss(loss); // also leaves an odd share price, so that withdrawals round
+        escrow.observeShortfall();
+        vm.warp(block.timestamp + 6 hours);
+        escrow.recogniseLoss();
+        assertGe(escrow.reserve(), 1 * USDC, "recognition keeps the reserve floor");
+        uint256 debt = escrow.lossDebt();
+        if (debt != 0) {
+            _fund(owner, debt);
+            vm.prank(owner);
+            escrow.topUpLoss(debt);
+        }
+        _assertBooksBalance();
+
+        vm.startPrank(owner);
+        escrow.cancelByProperty(id1);
+        escrow.cancelByProperty(id2);
+        vm.stopPrank();
+        uint256 owed1 = escrow.guestClaimable(guest);
+        uint256 owed2 = escrow.guestClaimable(guest2);
+        assertGe(owed1, p1, "full refund credited");
+        assertGe(owed2, p2, "full refund credited");
+
+        assertEq(_claim(guest), owed1, "first guest paid in full");
+        assertEq(_claim(guest2), owed2, "last guest paid in full");
+        assertEq(escrow.guestClaimable(guest2), 0);
+    }
+
     function _claim(address who) internal returns (uint256 paid) {
         uint256 before = usdc.balanceOf(who);
         vm.prank(who);
@@ -218,10 +276,11 @@ contract VaultSafetyTest is YieldTestBase {
         uint256 idle = usdc.balanceOf(address(escrow));
         vm.warp(block.timestamp + 6 hours);
         vm.expectEmit(address(escrow));
-        emit IEscrowEvents.LossRecognised(booked - idle, 1 * USDC, 0, booked - idle - 1 * USDC);
+        // The reserve holds only its floor, which recognition keeps (docs/adr/0020).
+        emit IEscrowEvents.LossRecognised(booked - idle, 0, 0, booked - idle);
         escrow.recogniseLoss();
-        assertEq(escrow.reserve(), 0, "reserve absorbed first");
-        assertEq(escrow.lossDebt(), booked - idle - 1 * USDC);
+        assertEq(escrow.reserve(), 1 * USDC, "reserve floor kept");
+        assertEq(escrow.lossDebt(), booked - idle);
         _assertBooksBalance();
     }
 

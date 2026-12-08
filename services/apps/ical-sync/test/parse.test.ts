@@ -5,13 +5,16 @@ import { describe, expect, it } from "vitest";
 import { parseFeed, FeedParseError } from "../src/parse.js";
 
 const TZ = "Europe/Athens";
+// The fixtures hold real-looking stays from October 2026 onwards. parseFeed drops blocks that ended
+// more than 30 days before `now`, so without a pinned clock these tests break as the calendar moves on.
+const NOW = new Date("2026-10-01T00:00:00Z");
 const fx = (f: string) => readFileSync(new URL(`./fixtures/${f}`, import.meta.url), "utf8");
 const nights = (text: string) =>
-  Object.fromEntries(parseFeed(text, { tz: TZ }).blocks.map((b) => [b.ref, [b.from, b.to]]));
+  Object.fromEntries(parseFeed(text, { tz: TZ, now: NOW }).blocks.map((b) => [b.ref, [b.from, b.to]]));
 
 describe("parseFeed", () => {
   it("Airbnb: all-day reservations and host blocks, exclusive DTEND, back-to-back stays, folded lines", () => {
-    const r = parseFeed(fx("airbnb.ics"), { tz: TZ });
+    const r = parseFeed(fx("airbnb.ics"), { tz: TZ, now: NOW });
     expect(r.blocks.map((b) => [b.from, b.to])).toEqual([
       ["2026-10-23", "2026-10-27"], // 4 nights across the October DST change: dates are not shifted
       ["2026-10-27", "2026-10-30"], // check-in on the previous check-out day: no overlap
@@ -29,7 +32,7 @@ describe("parseFeed", () => {
   });
 
   it("timed events: VTIMEZONE, UTC, floating, IANA TZID without VTIMEZONE, missing DTEND, same-day, cancelled, RRULE/EXDATE", () => {
-    const r = parseFeed(fx("edge.ics"), { tz: TZ });
+    const r = parseFeed(fx("edge.ics"), { tz: TZ, now: NOW });
     const n = Object.fromEntries(r.blocks.map((b) => [b.ref, [b.from, b.to]]));
     expect(n).toEqual({
       "timed-fallback": ["2026-10-23", "2026-10-27"], // 15:00 in, 11:00 out, across fall-back
@@ -47,25 +50,25 @@ describe("parseFeed", () => {
 
   it("an unknown TZID without VTIMEZONE falls back to the property zone and says so", () => {
     const text = fx("edge.ics").replace("TZID=America/New_York", "TZID=Customized Time Zone");
-    const r = parseFeed(text, { tz: TZ });
+    const r = parseFeed(text, { tz: TZ, now: NOW });
     expect(r.blocks.find((b) => b.ref === "iana-no-vtimezone")).toMatchObject({ from: "2026-12-05", to: "2026-12-06" });
     expect(r.warnings.some((w) => /Customized Time Zone/.test(w))).toBe(true);
   });
 
   it("an event without UID gets a stable content-derived ref", () => {
     const text = fx("booking.ics").replace(/UID:0b1c[^\r]*\r\n/, "");
-    const a = parseFeed(text, { tz: TZ }).blocks.find((b) => b.from === "2026-11-02")!;
-    const b = parseFeed(text, { tz: TZ }).blocks.find((b) => b.from === "2026-11-02")!;
+    const a = parseFeed(text, { tz: TZ, now: NOW }).blocks.find((b) => b.from === "2026-11-02")!;
+    const b = parseFeed(text, { tz: TZ, now: NOW }).blocks.find((b) => b.from === "2026-11-02")!;
     expect(a.ref).toMatch(/^nouid:/);
     expect(a.ref).toBe(b.ref);
   });
 
   it("untrusted input: garbage, a non-calendar, and too many events are rejected, never half-applied", () => {
-    expect(() => parseFeed("not a calendar", { tz: TZ })).toThrow(FeedParseError);
-    expect(() => parseFeed("BEGIN:VCARD\r\nEND:VCARD\r\n", { tz: TZ })).toThrow(FeedParseError);
+    expect(() => parseFeed("not a calendar", { tz: TZ, now: NOW })).toThrow(FeedParseError);
+    expect(() => parseFeed("BEGIN:VCARD\r\nEND:VCARD\r\n", { tz: TZ, now: NOW })).toThrow(FeedParseError);
     const ev = (i: number) => `BEGIN:VEVENT\r\nUID:e${i}\r\nDTSTART;VALUE=DATE:20270101\r\nEND:VEVENT\r\n`;
     const big = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\n${Array.from({ length: 11 }, (_, i) => ev(i)).join("")}END:VCALENDAR\r\n`;
-    expect(() => parseFeed(big, { tz: TZ, maxEvents: 10 })).toThrow(/too many/);
+    expect(() => parseFeed(big, { tz: TZ, now: NOW, maxEvents: 10 })).toThrow(/too many/);
     const rr = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:r\r\nDTSTART;VALUE=DATE:20270101\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
     expect(parseFeed(rr, { tz: TZ, horizonDays: 30, now: new Date("2027-01-01T00:00:00Z") }).blocks.length).toBeLessThanOrEqual(31);
   });
@@ -80,7 +83,7 @@ describe("parseFeed", () => {
     ].join("\r\n");
     // 02:00 at +05:00 is 21:00Z on 30 Nov, 23:00 in Athens: the night of 30 Nov. Read as Athens it
     // would wrongly start on 1 Dec.
-    const r = parseFeed(ics, { tz: TZ });
+    const r = parseFeed(ics, { tz: TZ, now: NOW });
     expect(r.blocks).toEqual([{ ref: "vtz", from: "2026-11-30", to: "2026-12-02", summary: null }]);
     expect(r.warnings).toEqual([]);
   });

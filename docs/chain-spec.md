@@ -482,7 +482,7 @@ cheaply. A compromised rebalancer key can reduce yield or liquidity; it cannot e
 A loss is recognised when `adapter.totalAssets()` stays below its expected value for
 `LOSS_CONFIRMATION_WINDOW` (6 hours). Shortfall is absorbed in order by:
 
-1. `reserve`, down to zero
+1. `reserve` above `RESERVE_FLOOR`; the floor is kept to absorb later rounding dust (ADR 0020)
 2. the owner payout address's unclaimed `claimable` balance
 3. `lossDebt`, recorded
 
@@ -873,3 +873,4 @@ for yield; nothing in booking depends on them, because NullAdapter works from da
 | [0017](adr/0017-indexer-design.md) | 10.2 to 10.4, ADR 0012 §3/§7 calendar rows: projection only in Ponder tables; worker-derived escrow calendar rows (cancellation frees a slot at safe; a safe deposit reorged out keeps it); head milestones and outboxes; lag monitor; replay diff; read API |
 | [0016](adr/0016-aave-integration.md) | 4.5, 6.6, 14 (D5): Aave via StataTokenV2; claim pulls from the vault best effort |
 | [0012](adr/0012-quote-service-policies.md) | 5.1 to 5.3: DST materialisation rules, holds and one live quote per offer, 900 s feed staleness, fee-straddle cap, 409 on offers (docs only), guest JWT claims (agent-workstream sign-off pending), shared calendar tables |
+| [0020](adr/0020-reserve-floor-survives-loss-recognition.md) | 6.4: recognition spends the reserve only above `RESERVE_FLOOR` (proposed; owner sign-off pending) |

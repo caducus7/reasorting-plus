@@ -1363,7 +1363,9 @@ contract C9Handler is C9Base {
 
     function _absorb(uint256 loss, uint256 a, Vm.Log[] memory logs) internal {
         uint256 total = loss;
-        uint256 fr = loss < L.reserve ? loss : L.reserve;
+        // docs/adr/0020: recognition spends the reserve only above the floor (MIN_LOSS = RESERVE_FLOOR).
+        uint256 spendable = L.reserve > MIN_LOSS ? L.reserve - MIN_LOSS : 0;
+        uint256 fr = loss < spendable ? loss : spendable;
         L.reserve -= fr;
         loss -= fr;
         uint256 fo = loss < L.ownerCl ? loss : L.ownerCl;

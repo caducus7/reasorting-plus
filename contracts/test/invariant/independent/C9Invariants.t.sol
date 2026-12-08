@@ -265,6 +265,18 @@ contract C9IndependentInvariants is StdInvariant, Test {
     /// GRACE and dispute deadline, recognise and top up any loss, then settle / resolveByDefault
     /// every booking and let everyone claim. Every booking must reach SETTLED and every credit
     /// must be paid in full.
+    /// The exact sequence the campaign shrank on 2026-12-08: the drain then left the last guest one
+    /// atomic unit short ("guest not paid in full after drain"). Fixed by docs/adr/0020.
+    function test_replay_lastGuestPaidInFullAfterLossAndTopUp_ADR0020() public {
+        h.guestDepositC(72091779358618030347742492484042151262);
+        h.guestDepositB(5529600, 230);
+        h.guestCancel(25224977439377484829015556, false);
+        h.rebalancerDeploy(12547770, false);
+        h.propertyCancel(1807053071321580237425199813877569367, false);
+        h.vaultLoss(19);
+        afterInvariant();
+    }
+
     function afterInvariant() public {
         h.drain();
         _noViol(h.K_P11());

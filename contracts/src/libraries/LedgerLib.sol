@@ -330,7 +330,9 @@ library LedgerLib {
     // Loss (spec 6.4)
 
     /// @notice Books a shortfall observed for at least LOSS_CONFIRMATION_WINDOW. Absorbed by the
-    /// reserve, then the owner (claim bucket, then deferred owner yield), then lossDebt.
+    /// reserve above RESERVE_FLOOR, then the owner (claim bucket, then deferred owner yield), then
+    /// lossDebt. The floor itself is never spent here: it stays under the unbooked rounding dust of
+    /// later withdrawals, which would otherwise fall on the last guest (docs/adr/0020).
     function recogniseLoss(Ledger storage l, IERC20 usdc, IERC4626 vault) external {
         uint40 since = l.shortfallSince;
         if (since == 0) revert IEscrowErrors.NoLossToRecognise();
@@ -342,7 +344,8 @@ library LedgerLib {
         l.lastAssets = assets;
         l.shortfallSince = 0;
 
-        uint256 fromReserve = Math.min(loss, l.reserve);
+        uint256 spendable = l.reserve > Params.RESERVE_FLOOR ? l.reserve - Params.RESERVE_FLOOR : 0;
+        uint256 fromReserve = Math.min(loss, spendable);
         l.reserve -= fromReserve;
         uint256 rest = loss - fromReserve;
 
