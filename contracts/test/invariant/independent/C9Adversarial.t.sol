@@ -508,11 +508,12 @@ contract C9Adversarial is C9Base {
         esc.recogniseLoss();
         vm.warp(s.t + LOSS_WINDOW);
         esc.recogniseLoss(); // "stays below for LOSS_CONFIRMATION_WINDOW": recognisable at exactly +6h
-        // absorption order: reserve, owner credits, then lossDebt
-        assertEq(escV.reserve(), 0);
+        // absorption order: reserve above its floor, owner credits, then lossDebt
+        // reserve = 100 funded here + the 1 USDC floor funded in setUp (docs/adr/0013 §5); recognition
+        // spends the 100 and keeps the floor (docs/adr/0020)
+        assertEq(escV.reserve(), 1e6);
         assertEq(escV.ownerClaimable(), 0);
-        // reserve = 100 funded here + the 1 USDC floor funded in setUp (docs/adr/0013 §5)
-        assertEq(escV.lossDebt(), s.loss - 101e6 - 950e6, "remainder booked as lossDebt");
+        assertEq(escV.lossDebt(), s.loss - 100e6 - 950e6, "remainder booked as lossDebt");
         assertEq(escV.feeClaimable(feeR1), 50e6, "fee credits never absorb a loss");
         assertEq(escV.lastAssets(), _assetsOf(escAddr), "baseline lowered to assets");
     }

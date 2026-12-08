@@ -225,7 +225,7 @@ contract YieldTest is YieldTestBase {
         assertEq(escrow.claim(), 5_320 * USDC);
     }
 
-    /// Absorption order: reserve, owner bucket, owner deferred yield, then lossDebt.
+    /// Absorption order: reserve above the floor, owner bucket, owner deferred yield, then lossDebt.
     function test_recogniseLoss_absorptionOrder() public {
         Quote memory q1 = _q(guest, P);
         bytes32 id1 = _deposit(q1);
@@ -242,10 +242,11 @@ contract YieldTest is YieldTestBase {
         (uint256 loss, uint256 fromReserve, uint256 fromOwner, uint256 toDebt) = _lossFromLogs();
         // The seed and virtual shares (offset 12, ADR 0013 §1) carry a few atomic units of the loss.
         assertApproxEqAbs(loss, 6_000 * USDC, VAULT_ROUNDING);
-        assertEq(fromReserve, 100 * USDC);
+        // The 1 USDC floor is never spent by recognition (docs/adr/0020).
+        assertEq(fromReserve, 99 * USDC);
         assertEq(fromOwner, 5_320 * USDC);
-        assertEq(toDebt, loss - 100 * USDC - 5_320 * USDC);
-        assertEq(escrow.reserve(), 0);
+        assertEq(toDebt, loss - 99 * USDC - 5_320 * USDC);
+        assertEq(escrow.reserve(), 1 * USDC);
         assertEq(escrow.ownerClaimable(), 0);
         assertEq(escrow.lossDebt(), toDebt);
         assertEq(escrow.guestClaimable(guest), 0, "no guest credit is touched");
@@ -273,8 +274,8 @@ contract YieldTest is YieldTestBase {
         _loss(1_000 * USDC);
         escrow.observeShortfall();
         vm.warp(block.timestamp + 6 hours);
-        escrow.recogniseLoss(); // the 1 USDC reserve floor absorbs first (ADR 0013 §5), the rest to debt
-        assertApproxEqAbs(escrow.lossDebt(), 999 * USDC, VAULT_ROUNDING);
+        escrow.recogniseLoss(); // the 1 USDC reserve floor is kept (docs/adr/0020): all of it to debt
+        assertApproxEqAbs(escrow.lossDebt(), 1_000 * USDC, VAULT_ROUNDING);
     }
 
     function test_whileDebt_depositsOwnerFeeAndDeployRevert() public {
@@ -587,8 +588,8 @@ contract YieldTest is YieldTestBase {
         vm.warp(block.timestamp + 6 hours);
         escrow.observeShortfall();
         vm.warp(block.timestamp + 6 hours);
-        escrow.recogniseLoss(); // reserve 100 absorbs, 100 to debt
-        assertEq(escrow.lossDebt(), 100 * USDC);
+        escrow.recogniseLoss(); // reserve absorbs 99 down to its 1 USDC floor (docs/adr/0020), 101 to debt
+        assertEq(escrow.lossDebt(), 101 * USDC);
         vm.prank(guardian);
         vm.expectRevert(LossDebtOutstanding.selector);
         escrow.confirmReserveWithdrawal(50 * USDC, 1);
